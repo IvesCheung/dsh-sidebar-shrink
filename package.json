@@ -1,0 +1,52 @@
+{
+  "name": "dsh-sidebar-shrink",
+  "version": "1.0.0",
+  "description": "Shrink the DeepSeek Harness sidebar: move rarely used panels into More, remember the choice, add a panel manager and a fold-all control for the workspace tree.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "sidebar",
+    "deepseek-harness"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/IvesCheung/dsh-sidebar-shrink.git"
+  },
+  "homepage": "https://github.com/IvesCheung/dsh-sidebar-shrink#readme",
+  "bugs": {
+    "url": "https://github.com/IvesCheung/dsh-sidebar-shrink/issues"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "assets/*.png",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "engines": {
+      "dsh": ">=0.2.2-rc.5"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  }
+}

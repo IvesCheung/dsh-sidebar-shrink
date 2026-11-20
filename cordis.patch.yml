@@ -1,0 +1,5 @@
+# Adds the plugin to the bundle list. The plugin id doubles as its display key.
+- insert:
+    - id: sidebar-shrink
+      name: dsh-sidebar-shrink
+      config: {}
