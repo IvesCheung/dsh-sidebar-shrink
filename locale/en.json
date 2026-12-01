@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Sidebar Shrink",
-    "description": "More plugins, a longer sidebar, and a pile of entries you never open. Move rarely used panels into More, keep that choice across reloads, fold every workspace at once, and manage all panels from one dialog.",
+    "description": "More plugins, a longer sidebar, and a pile of entries you never open. Move rarely used panels into More and keep that choice across reloads and restarts, fold every workspace at once, and manage all panels from one dialog: hidden rows get their own section with a one-click "Pin back".",
     "detail": "docs/DETAIL.md"
   }
 }

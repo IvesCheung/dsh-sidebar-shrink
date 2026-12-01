@@ -21,11 +21,33 @@ window.__ModuleLoader__.load({
     const VIEW_STORE_KEY = 'dsh.workspace.view.v5';
     const FOLD_ALL_MARK = 'data-sidebar-fold-all';
 
+    /**
+     * Storage can be absent or full (private windows, quota). Every failure
+     * degrades to "remember one page load" instead of throwing inside a click
+     * handler, which would break the shell's own button.
+     */
+    function readRaw(key) {
+      try {
+        return window.localStorage.getItem(key);
+      } catch {
+        return null;
+      }
+    }
+
+    function writeRaw(key, value) {
+      try {
+        window.localStorage.setItem(key, value);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
     /** Panel labels the user hid; storage failures degrade to session-only. */
     function readHidden() {
+      const raw = readRaw(STORAGE_KEY);
+      if (raw === null) return [];
       try {
-        const raw = window.localStorage.getItem(STORAGE_KEY);
-        if (raw === null) return [];
         const parsed = JSON.parse(raw);
         return Array.isArray(parsed) ? parsed.filter(value => typeof value === 'string') : [];
       } catch {
@@ -33,12 +55,9 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** Write only a real change, so a refused write cannot look like a success. */
     function writeHidden(labels) {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(labels));
-      } catch {
-        /* Private mode or a blocked origin: keep the in-memory view only. */
-      }
+      writeRaw(STORAGE_KEY, JSON.stringify(labels));
     }
 
     function remember(label) {
@@ -61,12 +80,30 @@ window.__ModuleLoader__.load({
 
     /** Accessible-name prefixes the shell uses for a row's unpin control. */
     const UNPIN_PREFIXES = ['从侧边栏取消固定', '从左侧栏取消固定', '从侧栏取消固定', 'Unpin from sidebar', 'Unpin from the sidebar'];
+    /** English templates put the panel name between these and nothing else. */
+    const UNPIN_INFIX = [' from sidebar', ' from the sidebar', ' from left sidebar', ' from the left sidebar'];
 
+    /**
+     * The panel name inside an unpin control's accessible name, or null when
+     * `button` is not one. Both word orders are accepted:
+     *   zh  "从侧边栏取消固定灵枢"
+     *   en  "Unpin 灵枢 from sidebar" / "Unpin from sidebar: 灵枢"
+     * The localized templates are the only DOM-visible handle on a row's pin
+     * state, so a shell that rewords them must be followed here.
+     */
     function unpinLabel(button) {
       const label = button.getAttribute('aria-label');
       if (label === null) return null;
-      const prefix = UNPIN_PREFIXES.find(candidate => label.startsWith(candidate));
-      return prefix === undefined ? null : label.slice(prefix.length).trim();
+      const trimmed = label.trim();
+      const prefix = UNPIN_PREFIXES.find(candidate => trimmed.startsWith(candidate));
+      if (prefix !== undefined) {
+        const rest = trimmed.slice(prefix.length).replace(/^[:：\s]+/, '').trim();
+        return rest === '' ? null : rest;
+      }
+      const infix = UNPIN_INFIX.find(candidate => trimmed.includes(candidate));
+      if (infix === undefined) return null;
+      const rest = trimmed.split(infix)[0].replace(/^Unpin\s+/i, '').replace(/[:：\s]+$/, '').trim();
+      return rest === '' ? null : rest;
     }
 
     /** Every visible panel entry button: menu triggers and unpin controls excluded. */
@@ -116,41 +153,74 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Rows this page load already hid. The set is the load's own memory, so a
-     * label that never leaves it was applied by us; when the shell renders that
-     * row again afterwards, it is the user pinning it back and the record goes.
+     * How many times this page load may re-press one row's unpin control.
+     *
+     * The shell keeps its pin set in memory, so a re-render can bring a hidden
+     * row back and we press again. Two is the useful budget: the second press
+     * covers a row that was rendered before our first click landed. Beyond that
+     * the row is not responding to our clicks at all (its own unpin control is
+     * busy, disabled, or the label belongs to a different panel now), and
+     * pressing forever would be a click loop inside the user's sidebar.
      */
-    const applied = new Set();
+    const REAPPLY_BUDGET = 2;
+    const applied = new Map();
 
+    /** Re-press the unpin control of every remembered row that is visible now. */
     function reconcile() {
       const hidden = readHidden();
-      if (hidden.length === 0) return;
+      if (hidden.length === 0) {
+        applied.clear();
+        return;
+      }
       const visible = rows();
       for (const label of hidden) {
         const row = visible.get(label);
         if (row === undefined) continue;
-        if (applied.has(label)) {
-          forget(label);
-          continue;
-        }
-        if (row.unpin === null) continue;
-        applied.add(label);
+        if (isFixedLabel(label) || row.unpin === null) continue;
+        const pressed = applied.get(label) ?? 0;
+        if (pressed >= REAPPLY_BUDGET) continue;
+        applied.set(label, pressed + 1);
         remember(label);
         row.unpin.click();
       }
     }
 
-    /** Record a manual unpin so it survives the next reload. */
+    /**
+     * Record the user's own pin choice so it survives the next reload.
+     *
+     * Two controls inside the nav mean opposite things, so they are split here:
+     * pressing a row's unpin control hides that row (`remember`), pressing the
+     * row itself says the row belongs in the sidebar (`forget`). Menu triggers,
+     * the row's own caret and the fixed panel row are none of our business.
+     *
+     * One physical click reaches both the window and the document capture
+     * listener, so the event object itself carries the processed mark.
+     */
+    const handledEvents = new WeakSet();
+
     function onClick(event) {
+      if (handledEvents.has(event)) return;
+      handledEvents.add(event);
       const target = event.target;
       if (target === null || typeof target !== 'object' || typeof target.closest !== 'function') return;
       const button = target.closest('button');
-      if (button === null || button.hasAttribute('aria-haspopup')) return;
+      if (button === null) return;
+      if (button.hasAttribute('aria-haspopup') || button.hasAttribute('aria-expanded')) return;
       const nav = panelNav();
       if (nav === null || nav.contains(button) === false) return;
-      const owner = ownerLabel(button);
-      if (owner === null) return;
-      remember(owner);
+      const unpinned = unpinLabel(button);
+      if (unpinned !== null) {
+        if (unpinned === '' || isFixedLabel(unpinned)) return;
+        applied.delete(unpinned);
+        remember(unpinned);
+        return;
+      }
+      const label = button.getAttribute('aria-label');
+      if (label === null || isFixedLabel(label)) return;
+      const owner = ownerLabel(button) ?? (rows().has(label) ? label : null);
+      if (owner === null || isFixedLabel(owner)) return;
+      applied.delete(owner);
+      forget(owner);
     }
 
     /* ---- React half: the "More" menu entry (slot: sidebar.panellist.actions) ---- */
@@ -205,9 +275,15 @@ window.__ModuleLoader__.load({
 
     const MANAGER_ID = 'dsh-sidebar-shrink-manager';
 
-    /** FIXED_PANEL_ID is 'plugins': these labels can never be unpinned. */
+    /**
+     * FIXED_PANEL_ID is 'plugins': these labels can never be unpinned. The shell
+     * renders no unpin control for them, so the label list is a readability aid
+     * on top of the structural check in `rows()`, not the only guard.
+     */
+    const FIXED_LABELS = ['插件市场', 'Plugin market', '插件管理', 'Plugin manager', '插件管理面板'];
+
     function isFixedLabel(label) {
-      return label === '插件市场' || label === 'Plugin market';
+      return FIXED_LABELS.includes(label);
     }
 
     function text(key) {
@@ -222,6 +298,8 @@ window.__ModuleLoader__.load({
         all: zh ? '全部收起' : 'Hide all',
         reset: zh ? '恢复默认' : 'Reset',
         close: zh ? '关闭' : 'Close',
+        hidden: zh ? '更多' : 'More',
+        bringBack: zh ? '移回侧栏' : 'Pin back',
         empty: zh ? '没有可管理的面板' : 'No panels to manage',
       };
       return dict[key] ?? key;
@@ -284,6 +362,32 @@ window.__ModuleLoader__.load({
       return true;
     }
 
+    /**
+     * Pin every hidden row back from the "More" menu, then drop the record.
+     * Clearing the record alone would leave the shell's in-memory pin set with
+     * the rows still in More, so the dialog would show them as gone while the
+     * sidebar stayed shrunk until the next reload.
+     */
+    function pinBackAll() {
+      const trigger = panelMenuTrigger();
+      if (trigger === null) return 0;
+      trigger.click();
+      const nav = panelNav();
+      const menus = nav === null ? [] : [...nav.querySelectorAll('[role="menu"]')];
+      let pressed = 0;
+      for (const menu of menus) {
+        for (const button of [...menu.querySelectorAll('button[aria-label]')]) {
+          const label = button.getAttribute('aria-label');
+          if (label === null || button.closest('[role="menu"]') === null) continue;
+          button.click();
+          pressed += 1;
+        }
+      }
+      writeHidden([]);
+      applied.clear();
+      return pressed;
+    }
+
     function renderManager() {
       managerStyles();
       closeManager();
@@ -321,8 +425,34 @@ window.__ModuleLoader__.load({
         empty.textContent = text('empty');
         list.appendChild(empty);
       }
+      const hiddenNow = readHidden().filter(label => !isFixedLabel(label));
+      for (const label of hiddenNow) {
+        const item = document.createElement('div');
+        item.className = 'dsh-shrink-row';
+        const name = document.createElement('span');
+        name.className = 'dsh-shrink-name';
+        name.textContent = label;
+        const state = document.createElement('span');
+        state.className = 'dsh-shrink-state';
+        state.textContent = text('hidden');
+        const restore = document.createElement('button');
+        restore.type = 'button';
+        restore.className = 'dsh-shrink-btn';
+        restore.style.height = '22px';
+        restore.style.padding = '0 10px';
+        restore.setAttribute('aria-label', text('bringBack') + label);
+        restore.textContent = text('bringBack');
+        restore.addEventListener('click', () => {
+          forget(label);
+          applied.delete(label);
+          renderManager();
+        });
+        item.append(name, state, restore);
+        list.appendChild(item);
+      }
       for (const [label, row] of visible) {
         const fixed = isFixedLabel(label);
+        if (!fixed && hiddenNow.includes(label)) continue;
         const item = document.createElement('div');
         item.className = 'dsh-shrink-row';
         const name = document.createElement('span');
@@ -367,11 +497,8 @@ window.__ModuleLoader__.load({
       reset.className = 'dsh-shrink-btn';
       reset.textContent = text('reset');
       reset.addEventListener('click', () => {
-        writeHidden([]);
-        applied.clear();
         closeManager();
-        const restore = panelMenuTrigger();
-        if (restore !== null) restore.click();
+        pinBackAll();
       });
       const close = document.createElement('button');
       close.type = 'button';
@@ -548,9 +675,21 @@ window.__ModuleLoader__.load({
           }, Entry)), 'sidebar-shrink: more menu entry');
         }
 
+        /*
+         * Capture on the window, not on the document: the shell mounts its React
+         * root in a separate document when it runs in an isolated world or an
+         * iframe host, and a bubbled click from that tree reaches the window
+         * anyway. The document listener stays as a fallback for hosts where the
+         * row's own handler stops propagation before the window is reached.
+         */
         ctx.effect(() => {
-          document.addEventListener('click', onClick, true);
-          return () => { document.removeEventListener('click', onClick, true); };
+          const binding = { capture: true };
+          window.addEventListener('click', onClick, binding);
+          document.addEventListener('click', onClick, binding);
+          return () => {
+            window.removeEventListener('click', onClick, binding);
+            document.removeEventListener('click', onClick, binding);
+          };
         }, 'sidebar-shrink: unpin tracking');
 
         ctx.effect(() => {

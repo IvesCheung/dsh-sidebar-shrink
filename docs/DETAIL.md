@@ -27,14 +27,14 @@ const canUnpin = hasEntryActions && id !== `plugins`;
 | --- | --- |
 | 定位面板列表 | `[data-sidebar-scrollport]` 下的 `nav` |
 | 识别面板按钮 | `button[aria-label]`，排除 `aria-haspopup` 与 unpin 控件 |
-| 识别 unpin 控件 | `aria-label` 以 `panels.unpin` 文案开头：`从侧边栏取消固定` / `从左侧栏取消固定` / `Unpin from sidebar` |
-| 由 unpin 反查面板名 | 去前缀即面板显示名，绕开「控件自己和面板按钮长得一样」的歧义 |
+| 识别 unpin 控件 | `aria-label` 命中 `panels.unpin` 文案：中文前缀 `从侧边栏取消固定` / `从左侧栏取消固定` / `从侧栏取消固定`，英文前缀 `Unpin from sidebar` / `Unpin from the sidebar`；英文另有姓名在前的词序，用 `UNPIN_INFIX`（` from sidebar` / ` from the sidebar` / ` from left sidebar` / ` from the left sidebar`）兜住 |
+| 由 unpin 反查面板名 | 去前缀或去中缀即面板显示名，绕开「控件自己和面板按钮长得一样」的歧义 |
 | 收起 | 对该行的 unpin 控件 `click()` |
-| 记录 | 捕获阶段监听 `click`，命中 unpin 即写入 `localStorage['dsh.sidebarShrink.hidden.v1']` |
-| 刷新恢复 | 每帧 reconcile：仍可见且在记录里的行 → 点它的 unpin |
-| 重新固定 | 本次加载里被我们收过、之后又出现的行 → 从记录里移除 |
+| 记录 | 捕获阶段（window + document 双绑定，同一 `event` 用 `WeakSet` 去重）监听 `click`：点 **unpin 控件** → 写入 `localStorage['dsh.sidebarShrink.hidden.v1']`；点**面板行本身** → 从记录里移除（用户想让它留在侧栏） |
+| 刷新恢复 | 每帧 reconcile：仍可见且在记录里的行 → 点它的 unpin，每个标签最多补按 `REAPPLY_BUDGET = 2` 次 |
+| 固定项 | `FIXED_LABELS = ['插件市场','Plugin market','插件管理','Plugin manager','插件管理面板']`，永不记录、永不点击 |
 
-「本次加载里被我们收过」用 `applied` 集合标记。**没有这个集合就会死循环**：刚点完 unpin 行消失→重渲染→行又出现→被当成「用户重新固定」→删记录。
+**为什么需要 `REAPPLY_BUDGET` 而不是「收过就删记录」**：早先的写法是"本次加载里被我们收过、之后又出现的行 → 从记录里移除"，本意防死循环，实际把「外壳重渲染把行画回来」也当成用户重新固定，于是取消固定永远存不下来。现在的做法是记录只增不减（只在用户点行、点「移回侧栏」、点「恢复默认」时减），回弹由预算封顶：一轮点击最多补两按，之后放手，绝不在用户侧栏里循环点击。
 
 `FIXED_PANEL_ID` 是 `plugins`，其 unpin 控件根本不渲染，所以插件市场天然不受影响。
 
@@ -100,11 +100,14 @@ node test/manager-fixture.mjs
 实测输出（2026-11-20）：
 
 ```json
-// test/dom-fixture.mjs —— 收起即记 / 刷新自动收 / 重新固定清除
+// test/dom-fixture.mjs —— 收起即记 / 刷新自动收 / 重放不毁记录 / 手动取消固定（2026-12-01）
 {"storedAfterHiding":"[\"灵枢\",\"上下文洞察\"]",
- "appliedOnReload":["灵枢","上下文洞察"],
+ "appliedOnReload":["灵枢","上下文洞察","灵枢","SSH"],
  "remainingAfterReload":["插件市场","插件","自动化任务","技能中心","Purge","SSH"],
- "storedAfterRepin":"[\"上下文洞察\"]"}
+ "storedAfterRepin":"[\"灵枢\",\"上下文洞察\"]",
+ "storedAfterManualSsh":"[\"灵枢\",\"上下文洞察\",\"SSH\"]",
+ "checks":{"手动取消固定被记住":true,"刷新后重放过去的行":true,"重放后行不在侧栏":true,
+           "重放不会自毁记录":true,"刷新后手动取消固定仍被记录":true,"常驻面板不受影响":true}}
 
 // test/workspace-fixture.mjs —— 按钮挂载 / 三组全折叠 / 状态落盘 / 无分组时隐藏
 {"mounted":true,"label":"折叠全部工作区",
@@ -124,6 +127,7 @@ node test/manager-fixture.mjs
 
 ## 已知限制
 
-- 面板行以**显示名**为键：切语言后记录对不上，需要重收一次（面板 id 在 DOM 里不可得）。
-- 只在宽侧栏（`wide`）时有意义；窄栏本来就只有图标。
-- 如果上游把 unpin 的 aria-label 文案大改，需要同步 `UNPIN_PREFIXES`。
+- 面板行以**显示名**为键：切语言后记录对不上，需要重收一次（面板 id 在 DOM 里不可得）。中文与英文 unpin 文案都已覆盖，顺序无关。
+- 只在宽侧栏（`wide`）时有意义；窄栏没有 unpin 控件，插件不做任何事。
+- 如果上游把 unpin 的 aria-label 文案大改，需要同步 `UNPIN_PREFIXES`（前缀型）与 `UNPIN_INFIX`（英文 `Unpin {name} from sidebar` 型）。
+- shell 的 pin 集合仍是内存态；插件只在 `localStorage` 里记「应该收起谁」，单次加载每标签最多补按 `REAPPLY_BUDGET` 次。

@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const clientSrc = readFileSync(join(here, '..', 'client.js'), 'utf8');
-const KEY = 'dsh.sidebarFold.hidden.v1';
+const KEY = 'dsh.sidebarShrink.hidden.v1';
 const LABELS = ['插件市场', '插件', '自动化任务', '灵枢', '上下文洞察', '技能中心', 'Purge', 'SSH'];
 
 function makeRow(D, label, onUnpin) {
@@ -71,6 +71,8 @@ const remaining = [...second.nav.querySelectorAll('button[aria-label]')]
   .map((b) => b.getAttribute('aria-label'))
   .filter((label) => label && !label.startsWith('从侧边栏'));
 
+// 外壳重渲染会把已记录的行再画回侧栏；插件按 REAPPLY_BUDGET 再收一次是预期行为
+// （一次物理点击后最多补按一次），记录必须保持不变，不能自毁。
 second.nav.appendChild(makeRow(second.D, '灵枢', (hit) => second.clicks.push(hit)));
 await sleep(400);
 const afterRepin = second.w.localStorage.getItem(KEY);
@@ -80,10 +82,27 @@ const afterRepin = second.w.localStorage.getItem(KEY);
   .click();
 await sleep(250);
 
+const storedAfterManualSsh = second.w.localStorage.getItem(KEY);
+
+// expectations: 金标准在这里，任何一条不成立就退出码 1
+const checks = {
+  '手动取消固定被记住': stored === JSON.stringify(['灵枢', '上下文洞察']),
+  '刷新后重放过去的行': second.clicks.includes('灵枢') && second.clicks.includes('上下文洞察'),
+  '重放后行不在侧栏': !remaining.includes('灵枢') && !remaining.includes('上下文洞察'),
+  '重放不会自毁记录': afterRepin === JSON.stringify(['灵枢', '上下文洞察']),
+  '刷新后手动取消固定仍被记录': storedAfterManualSsh === JSON.stringify(['灵枢', '上下文洞察', 'SSH']),
+  '常驻面板不受影响': remaining.includes('插件市场'),
+};
 console.log(JSON.stringify({
   storedAfterHiding: stored,
   appliedOnReload: second.clicks,
   remainingAfterReload: remaining,
   storedAfterRepin: afterRepin,
-  storedAfterManualSsh: second.w.localStorage.getItem(KEY),
+  storedAfterManualSsh,
+  checks,
 }, null, 1));
+const failed = Object.entries(checks).filter(([, ok]) => !ok).map(([name]) => name);
+if (failed.length > 0) {
+  console.error('FAILED: ' + failed.join(', '));
+  process.exitCode = 1;
+}

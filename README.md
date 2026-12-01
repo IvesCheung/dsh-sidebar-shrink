@@ -58,7 +58,7 @@ node -e "require('fs').symlinkSync('C:/path/to/dsh-sidebar-shrink','C:/Users/<yo
 
 1. 「更多」→ **侧栏管理…**，用开关关掉不常用的面板；或直接悬停某个面板行点图钉。
 2. 工作区标题栏点 **折叠全部工作区**，一次收干净。
-3. 想反悔：重新展开分组、或从「更多」里点回面板即自动恢复；浮层里的 **恢复默认** 清空全部记录。
+3. 想反悔：在「更多」里点该行的**图钉**把面板放回侧栏（插件自动清除记录）；或打开浮层，在「更多」一栏里点 **移回侧栏**；浮层里的 **恢复默认** 会把所有已收起的行一次点回来。
 
 ## 平台
 
@@ -68,15 +68,16 @@ Windows / macOS / Linux 同一套代码：只用 DOM、`localStorage` 和原生�
 
 ## 已知限制
 
-- 面板以**显示名**为键记录，切换界面语言后需要重新收一次。
-- 只在宽侧栏（带文字的那一栏）有意义，窄栏本来只有图标。
-- 若上游改动 unpin 控件的 `aria-label` 文案，需要同步 `UNPIN_PREFIXES`。
+- 面板以**显示名**为键记录，切换界面语言后需要重新收一次（中英两种 unpin 文案都已支持，顺序无关）。
+- 只在宽侧栏（带文字的那一栏）有意义；窄栏没有 unpin 控件，插件在窄栏不做任何事。
+- 若上游把 unpin 控件的 `aria-label` 换成完全不同的说法，需要同步 `UNPIN_PREFIXES` 与 `UNPIN_INFIX`。
+- shell 的 pin 集合本身仍是内存态：插件用 `localStorage` 记「应该收起谁」，每次加载最多补按两轮（`REAPPLY_BUDGET`），超预算就停手，不会在侧栏里点个没完。
 
 ## 开发
 
 ```bash
 npm i jsdom --no-save
-node test/dom-fixture.mjs        # 收起即记 / 刷新自动收 / 重新固定清除
+node test/dom-fixture.mjs        # 收起即记 / 刷新自动收 / 重放不毁记录 / 手动取消固定
 node test/workspace-fixture.mjs  # 折叠全部 / 状态落盘 / 无分组时隐藏
 node test/manager-fixture.mjs    # 槽位注册 / 浮层 / 插件市场锁定
 ```
