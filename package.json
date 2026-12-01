@@ -1,6 +1,6 @@
 {
   "name": "dsh-sidebar-shrink",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Shrink the DeepSeek Harness sidebar: move rarely used panels into More, remember the choice, add a panel manager and a fold-all control for the workspace tree.",
   "type": "module",
   "license": "MIT",
